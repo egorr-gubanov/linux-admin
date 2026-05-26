@@ -1,0 +1,245 @@
+<!DOCTYPE html>
+<html lang="ru">
+<head>
+    <meta charset="UTF-8">
+    <title>GigaChat</title>
+    <style>
+        body {
+            font-family: Arial, sans-serif;
+            max-width: 850px;
+            margin: 30px auto;
+            padding: 0 15px;
+            background: #f5f5f5;
+            color: #222;
+        }
+
+        h1 {
+            font-size: 24px;
+            margin-bottom: 20px;
+        }
+
+        h2 {
+            font-size: 18px;
+            margin-top: 25px;
+        }
+
+        button {
+            padding: 8px 14px;
+            margin: 8px 0;
+            cursor: pointer;
+        }
+
+        select {
+            padding: 6px;
+            margin: 8px 0;
+            width: 100%;
+            max-width: 300px;
+        }
+
+        textarea {
+            width: 100%;
+            height: 110px;
+            padding: 10px;
+            font-size: 15px;
+            box-sizing: border-box;
+        }
+
+        .box {
+            background: white;
+            border: 1px solid #ccc;
+            padding: 12px;
+            margin-top: 10px;
+            white-space: pre-wrap;
+        }
+
+        #answer {
+            line-height: 1.5;
+        }
+
+        #answer h3 {
+            font-size: 17px;
+            margin: 12px 0 6px;
+        }
+
+        #answer p {
+            margin: 8px 0;
+        }
+
+        #answer ul {
+            margin-top: 6px;
+            padding-left: 22px;
+        }
+
+        .status {
+            color: #666;
+            font-size: 14px;
+            margin-top: 5px;
+        }
+    </style>
+</head>
+<body>
+
+<h1>GigaChat</h1>
+
+<h2>Модели</h2>
+<button onclick="loadModels()">Получить список моделей</button>
+<div class="status" id="modelsStatus">Модели не загружены</div>
+
+<select id="model">
+    <option value="GigaChat">GigaChat</option>
+</select>
+
+<div class="box" id="modelsBox">Здесь будет список моделей</div>
+
+<h2>Запрос</h2>
+<textarea id="prompt">В чем разница обучения студентов с преподавателем или без</textarea>
+<br>
+<button onclick="sendMessage()">Отправить</button>
+<button onclick="clearAnswer()">Очистить</button>
+
+<div class="status" id="chatStatus">Готово</div>
+
+<h2>Ответ</h2>
+<div class="box" id="answer">Здесь будет ответ</div>
+
+<script>
+    function escapeHtml(text) {
+        return text
+            .replaceAll('&', '&amp;')
+            .replaceAll('<', '&lt;')
+            .replaceAll('>', '&gt;');
+    }
+
+    function formatAnswer(text) {
+        let safe = escapeHtml(text);
+
+        safe = safe.replace(/\*\*(.*?)\*\*/g, '<strong>$1</strong>');
+        safe = safe.replace(/^### (.*)$/gm, '<h3>$1</h3>');
+        safe = safe.replace(/^## (.*)$/gm, '<h3>$1</h3>');
+        safe = safe.replace(/^# (.*)$/gm, '<h3>$1</h3>');
+
+        const lines = safe.split('\n');
+        let html = '';
+        let inList = false;
+
+        for (const line of lines) {
+            const trimmed = line.trim();
+
+            if (trimmed.startsWith('- ')) {
+                if (!inList) {
+                    html += '<ul>';
+                    inList = true;
+                }
+                html += '<li>' + trimmed.slice(2) + '</li>';
+            } else {
+                if (inList) {
+                    html += '</ul>';
+                    inList = false;
+                }
+
+                if (trimmed.startsWith('<h3>')) {
+                    html += trimmed;
+                } else if (trimmed === '') {
+                    html += '<br>';
+                } else {
+                    html += '<p>' + trimmed + '</p>';
+                }
+            }
+        }
+
+        if (inList) {
+            html += '</ul>';
+        }
+
+        return html;
+    }
+
+    async function loadModels() {
+        const status = document.getElementById('modelsStatus');
+        const box = document.getElementById('modelsBox');
+        const select = document.getElementById('model');
+
+        status.textContent = 'Загрузка...';
+        box.textContent = '';
+
+        try {
+            const response = await fetch('/api/gigachat/models');
+            const data = await response.json();
+
+            const models = data.data || [];
+            select.innerHTML = '';
+
+            if (models.length > 0) {
+                models.forEach(item => {
+                    const name = item.id || item.name || item;
+                    const option = document.createElement('option');
+                    option.value = name;
+                    option.textContent = name;
+                    select.appendChild(option);
+                });
+
+                box.textContent = models.map(item => item.id || item.name || item).join('\n');
+                status.textContent = 'Модели загружены';
+            } else {
+                select.innerHTML = '<option value="GigaChat">GigaChat</option>';
+                box.textContent = JSON.stringify(data, null, 2);
+                status.textContent = 'Ответ получен';
+            }
+        } catch (e) {
+            status.textContent = 'Ошибка';
+            box.textContent = e.toString();
+        }
+    }
+
+    async function sendMessage() {
+        const prompt = document.getElementById('prompt').value;
+        const model = document.getElementById('model').value || 'GigaChat';
+        const answer = document.getElementById('answer');
+        const status = document.getElementById('chatStatus');
+
+        status.textContent = 'Отправка запроса...';
+        answer.textContent = 'Ждите...';
+
+        try {
+            const response = await fetch('/api/gigachat/chat', {
+                method: 'POST',
+                headers: {
+                    'Content-Type': 'application/json'
+                },
+                body: JSON.stringify({
+                    model: model,
+                    messages: [
+                        {
+                            role: 'user',
+                            content: prompt
+                        }
+                    ]
+                })
+            });
+
+            const data = await response.json();
+
+            let text = '';
+
+            if (data.choices && data.choices[0] && data.choices[0].message) {
+                text = data.choices[0].message.content;
+            } else {
+                text = JSON.stringify(data, null, 2);
+            }
+
+            answer.innerHTML = formatAnswer(text);
+            status.textContent = 'Ответ получен';
+        } catch (e) {
+            answer.textContent = e.toString();
+            status.textContent = 'Ошибка';
+        }
+    }
+
+    function clearAnswer() {
+        document.getElementById('answer').textContent = 'Здесь будет ответ';
+        document.getElementById('chatStatus').textContent = 'Готово';
+    }
+</script>
+
+</body>
+</html>
